@@ -8,6 +8,7 @@ import { need, sha, int } from '../common.mjs';
 const symbolBytes = 24;
 export const meteringSymbol = 'heat_read';
 export const abiNames = Object.freeze(['HEAT_1.0', 'HEAT_2.0']);
+export const defaultVersion = 'HEAT_2.0';
 
 function dynamicStrings(layout) {
     const section = single(layout, kind.dynamic);
@@ -107,5 +108,9 @@ export function declared(image, request) {
 export function pointAt(image, address) {
     const entries = image.exports.filter((symbol) => symbol.address === address);
     return entries.length === 1 ? entries[0] : null;
+}
+
+export function declarations(image, address) {
+    return image.exports.filter((symbol) => symbol.address === address);
 }
 

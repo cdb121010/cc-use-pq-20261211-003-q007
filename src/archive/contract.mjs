@@ -52,6 +52,8 @@ export function summary(value) {
         buildId: value.image.buildId,
         acceptedCalls: value.decision.acceptedCalls,
         controlledDenials: value.decision.controlledDenials,
+        sharedAddresses: value.decision.sharedAddresses,
+        unprovided: value.decision.unprovided,
         missingEvidence: value.decision.evidenceGaps,
         failures: value.decision.failures,
     };

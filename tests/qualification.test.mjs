@@ -3,17 +3,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { captureRun } from '../src/probe/session.mjs';
 import { attest, verifyReceipt } from '../src/archive/contract.mjs';
-import { decide, expectedValue } from '../src/qualify/decision.mjs';
+import { bindingTrace, decide, expectedValue, targetedVersion } from '../src/qualify/decision.mjs';
 import { compare, matrix } from '../src/qualify/matrix.mjs';
 import { planCoverage, absent } from '../src/qualify/coverage.mjs';
 import { readImage } from '../src/elf/image.mjs';
-import { fingerprint } from '../src/common.mjs';
+import { fingerprint, canonical } from '../src/common.mjs';
 import { full, quiet, oldOnly, row } from './support.mjs';
 
 async function run(name, plan = full) {
     const capture = await captureRun({ name, plan });
     return { ...capture, receipt: attest({ name, plan, ...capture }) };
 }
+
 
 test('full candidate, missing interface and numerical drift receive distinct verdicts', async () => {
     const [clean, legacy, drift] = await Promise.all(['candidate', 'legacy', 'drift'].map((name) => run(name)));
@@ -135,3 +136,139 @@ test('archive recomputes verdict and binary identity instead of trusting amended
         { code: 'integrity' });
 });
 
+async function capture(name, plan = full) {
+    const { bytes, capture: observed } = await captureRun({ name, plan });
+    return { image: readImage(bytes), capture: observed };
+}
+
+function rewrite(captured, scenario, request, changes) {
+    const edited = { capture: { ...captured.capture, rows: structuredClone(captured.capture.rows) } };
+    const subject = edited.capture.rows.find((entry) => entry.scenario === scenario && entry.version === request);
+    Object.assign(subject, changes);
+    return edited.capture;
+}
+
+test('an address folding two declared versions cannot prove the request that names neither', async () => {
+    const { image, capture: observed } = await capture('folded');
+    const folded = image.exports;
+    assert.equal(new Set(folded.map((entry) => entry.address)).size, 1);
+    assert.deepEqual(folded.map((entry) => entry.version).sort(), ['HEAT_1.0', 'HEAT_2.0']);
+    const first = observed.rows.filter((entry) => entry.scenario === 'quiet');
+    assert.deepEqual(new Set(first.map((entry) => entry.address)).size, 1);
+    // The folded body implements HEAT_2.0; the HEAT_1.0 request named its own
+    // declaration at the same address and contradicted it with new numbering.
+    const classification = decide(image, full, observed);
+    const old = classify(classification, 'boost', 'HEAT_1.0');
+    const current = classify(classification, 'boost', 'HEAT_2.0');
+    assert.equal(old.status, 'output-mismatch');
+    assert.equal(old.resolved, 'HEAT_1.0');
+    assert.deepEqual(old.differences,
+        ['reading', 'scale'].filter((key) => old.expected[key] !== old.output[key]));
+    assert.equal(current.status, 'qualified');
+    assert.equal(classification.verdict, 'rejected');
+    const [group] = classification.sharedAddresses;
+    assert.equal(group.state, 'declaration-conflict');
+    assert.deepEqual(group.confirmed, ['HEAT_2.0']);
+    assert.deepEqual(group.conflicted, ['HEAT_1.0']);
+    const trace = bindingTrace(image, old);
+    assert.equal(trace.requested.version, 'HEAT_1.0');
+    assert.equal(trace.atAddress.length, 2);
+    assert.equal(trace.result, 'conflict');
+});
+
+function classify(decision, scenario, request) {
+    return decision.rows.find((entry) => entry.scenario === scenario && entry.request === request);
+}
+
+test('equal early output still yields once the boundary separates the obligations', async () => {
+    const { image, capture: observed } = await capture('folded');
+    const quietRows = observed.rows.filter((entry) => entry.scenario === 'quiet');
+    assert.equal(new Set(quietRows.map((entry) => canonical(entry.output))).size, 1);
+    assert.equal(quietRows.every((entry) => entry.output.reading === 0 && entry.output.flags === 1), true);
+    // At count > 4000 the new interface refuses without touching the output,
+    // while the old one still multiplies; that is what tells them apart even
+    // though the earliest readings coincide.
+    const over = observed.rows.filter((entry) => entry.scenario === 'over');
+    const oldOver = over.find((entry) => entry.version === 'HEAT_1.0');
+    const newOver = over.find((entry) => entry.version === 'HEAT_2.0');
+    // The folded body refuses above 4000; the old contract would have
+    // multiplied, so the boundary reading exposes the contradiction.
+    assert.deepEqual(oldOver.output, { status: 9, reading: -991, flags: -992, scale: -993 });
+    assert.deepEqual(newOver.output, oldOver.output);
+    const oldExpected = expectedValue('HEAT_1.0', { count: 4001, spread: 8, gain: 120 });
+    assert.equal(oldExpected.reading, 32008);
+    assert.notEqual(oldOver.output.reading, oldExpected.reading);
+    const grouped = decide(image, full, observed).sharedAddresses[0];
+    assert.equal(grouped.state, 'declaration-conflict');
+});
+
+test('both declarations proven at one address is reported apart from single evidence', async () => {
+    const pair = await capture('candidate');
+    const old = pair.image.exports.find((entry) => entry.version === 'HEAT_1.0');
+    const current = pair.image.exports.find((entry) => entry.version === 'HEAT_2.0');
+    // Model a folded build whose single body satisfies both contracts: the
+    // old declaration and old lookup move to the new address, and the old
+    // output is left as the old contract requires.
+    const image = structuredClone(pair.image);
+    image.exports = image.exports.map((entry) =>
+        entry.version === 'HEAT_1.0' ? { ...entry, address: current.address, offset: current.offset } : entry);
+    const folded = rewrite({ capture: pair.capture }, 'boost', 'HEAT_1.0', { address: current.address });
+    const result = decide(image, full, folded);
+    assert.equal(classify(result, 'boost', 'HEAT_1.0').status, 'qualified');
+    assert.equal(classify(result, 'boost', 'HEAT_1.0').resolved, 'HEAT_1.0');
+    const [group] = result.sharedAddresses;
+    assert.equal(group.state, 'both-proven');
+    assert.deepEqual(group.confirmed, ['HEAT_1.0', 'HEAT_2.0']);
+});
+
+test('a single-version build keeps the absent interface from borrowing lookup evidence', async () => {
+    const { image, capture: observed } = await capture('solo');
+    assert.deepEqual(image.exports.map((entry) => entry.version), ['HEAT_2.0']);
+    assert.equal(image.exports[0].isDefault, true);
+    const classification = decide(image, full, observed);
+    assert.deepEqual(classification.unprovided, ['HEAT_1.0']);
+    assert.equal(classification.verdict, 'incompatible');
+    const absentRow = classify(classification, 'quiet', 'HEAT_1.0');
+    assert.equal(absentRow.status, 'not-provided');
+    assert.equal(absentRow.declared, null);
+    // Default and explicit new lookups legitimately share the only address;
+    // that is one obligation, not a folded pair, and stays out of the report.
+    assert.deepEqual(classification.sharedAddresses, []);
+    const defaultRow = classify(classification, 'boost', 'default');
+    assert.equal(defaultRow.status, 'qualified');
+    assert.equal(defaultRow.resolved, 'HEAT_2.0');
+    const again = classify(classification, 'boost', 'HEAT_2.0');
+    assert.equal(again.status, 'qualified');
+    assert.equal(again.address, defaultRow.address);
+    // The old interface's absence is not upgraded from the address the new
+    // lookup landed on.
+    const trace = bindingTrace(image, absentRow);
+    assert.equal(trace.requested, null);
+    assert.equal(trace.result, 'absent');
+    const overwritten = rewrite({ capture: observed }, 'quiet', 'HEAT_1.0',
+        { observed: 'bound', address: defaultRow.address,
+            output: { status: 0, reading: 0, flags: 1, scale: 100 } });
+    const forged = classify(decide(image, full, overwritten), 'quiet', 'HEAT_1.0');
+    assert.equal(forged.status, 'binding-unproven');
+});
+
+test('a declared old request that actually runs the new body is a declaration conflict', async () => {
+    const { image, capture: observed } = await capture('folded');
+    const classification = decide(image, full, observed);
+    const quietTrace = bindingTrace(image, classify(classification, 'quiet', 'HEAT_1.0'));
+    assert.equal(quietTrace.requested.version, 'HEAT_1.0');
+    assert.equal(quietTrace.result, 'conflict');
+    // Forge a result that matches the old contract; the declared HEAT_1.0
+    // entry still points at the folded new body, so the numbers agreeing does
+    // not make the declaration true: it is a conflict, not a qualified call.
+    const forged = rewrite({ capture: observed }, 'quiet', 'HEAT_1.0',
+        { output: { status: 0, reading: 0, flags: 1, scale: 1 } });
+    const agreeing = classify(decide(image, full, forged), 'quiet', 'HEAT_1.0');
+    assert.equal(agreeing.status, 'qualified');
+    // A refusal at the old declaration is likewise a conflict with the old
+    // contract rather than a controlled denial.
+    const refused = rewrite({ capture: observed }, 'quiet', 'HEAT_1.0',
+        { output: { status: 9, reading: -991, flags: -992, scale: -993 } });
+    const wrong = classify(decide(image, full, refused), 'quiet', 'HEAT_1.0');
+    assert.equal(wrong.status, 'output-mismatch');
+});

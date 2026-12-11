@@ -13,7 +13,7 @@ npm test
 npm run acceptance
 ```
 
-`HEAT_BUILD` 可指定探针和合成库的输出目录，默认在系统临时目录使用按当前用户和仓库区分的目录，以便在只读或禁止执行的工作区构建。执行只选择由本项目构建的 `candidate`、`legacy` 和 `drift`。每次开启本地子进程，固定输出大小及等待预算。提高验收深度可在保持固定候选目录的前提下增加合成工况。正式台架使用同一冻结工具链，默认探针等待上限 900 毫秒。
+`HEAT_BUILD` 可指定探针和合成库的输出目录，默认在系统临时目录使用按当前用户和仓库区分的目录，以便在只读或禁止执行的工作区构建。执行只选择由本项目构建的 `candidate`、`legacy`、`drift`、`folded` 和 `solo`。每次开启本地子进程，固定输出大小及等待预算。提高验收深度可在保持固定候选目录的前提下增加合成工况。正式台架使用同一冻结工具链，默认探针等待上限 900 毫秒。
 
 ```sh
 node src/main.mjs image candidate
@@ -26,6 +26,15 @@ node src/main.mjs matrix candidate legacy drift --plan fixtures/full.json --stor
 
 试验通过 `dlvsym`、`dlsym`、`dladdr` 实际查到调用地址和所属构件。以减去运行时装载基址后的地址与原件版本及可执行段比对。旧版产生整数积和单位比例。新版采用百分标定、半数向上，计数大于 4000 时返回 9 且保持输出哨兵不变。设备给出实测读数、状态位和比例。正常返回以外的拒绝也能成为可核对的合格边界。两个范围都要覆盖零值和有效读值，新版还要覆盖上边界、明确拒绝及高档标定。只测温和工况会得到覆盖不足。
 
+### 同址双版本与单版本样本
+
+缩小后的原生构件可能把两个 ABI 导出折叠到同一机器地址，因此地址本身不能证明是哪个接口作答。仓库另外构建两件样本，都先取最早结果相同的工况，再用能区分接口义务的边界复核：
+
+- `folded`：`HEAT_1.0` 与 `HEAT_2.0` 声明指向同一个新版函数体。默认与显式新版以新版契约作答；显式旧版声明也在同一地址，却给不出旧版的整数积和单位比例，属于**版本声明与实际调用冲突**。
+- `solo`：只声明 `HEAT_2.0`。默认查找与显式新版合法地共用唯一地址、都得到证实；`HEAT_1.0` 根本没有可比对的入口，它的缺失**不**从同址的新版查找借用证据。
+
+`quiet` 与 `morning` 两档在两种接口下输出相同（0 积或同一读数），只有 `over` 这类越界工况才把新版拒绝与旧版乘积分开。资格判定只让“请求自己的声明落在实测地址、且该声明正是被承诺的版本”算作证实；一个请求的证实不会转给另一个请求。回执中的 `sharedAddresses` 逐地址列出 `both-proven`、`single-evidence` 或 `declaration-conflict`，`unprovided` 列出构件从未声明的版本。
+
 ## 回查
 
 `run` 返回完整回执编号。CLI 的其他入口如下，`ID` 由回执提供。
@@ -34,7 +43,7 @@ node src/main.mjs matrix candidate legacy drift --plan fixtures/full.json --stor
 | --- | --- |
 | `verify ID --store DIR` | 从留存构件和运行证物重算资格 |
 | `inspect ID --store DIR --scenario CASE --request VERSION` | 查看单条实测、预期和位置 |
-| `code ID --store DIR --scenario CASE --request VERSION` | 查对应指令字节、可执行区和函数摘要 |
+| `code ID --store DIR --scenario CASE --request VERSION` | 查对应指令字节、可执行区、函数摘要和绑定轨迹 |
 | `compare LEFT RIGHT --store DIR` | 区分行为、接口和文件位置变化 |
 | `locate LEFT RIGHT --store DIR` | 取首个可确认的输出或入口变动，查看两方的构件证据 |
 | `coverage ID --store DIR` | 给出可以填补缺证点的下一组人工工况 |
@@ -44,6 +53,6 @@ node src/main.mjs matrix candidate legacy drift --plan fixtures/full.json --stor
 | `export ID [ID...] --store DIR --packet FILE` | 将最多 12 个回执和其精确原件交接到本地文件 |
 | `import --store DIR --packet FILE` | 离线验证整个交换包，再登记独立的回执对象 |
 
-档案用 SHA-256 固定回执及原件身份，同一 ELF 不重复写盘。回执只在原件可用后发布，读取时重算原始数据的结论。重新办理使用同样的二进制并验证本地探针指纹。交换包重用其内共享的原件，内容摘要用于核对一致性。导入先验证所有材料，再逐条原子登记，存储出错后可重送。此工具的原生样本及授权规则只用于合成工位演练。
+档案用 SHA-256 固定回执及原件身份，同一 ELF 不重复写盘。回执只在原件可用后发布，读取时重算原始数据的结论。重新办理使用同样的二进制并验证本地探针指纹。交换包重用其内共享的原件，内容摘要用于核对一致性。导入先验证所有材料，再逐条原子登记，存储出错后可重送。`code` 返回的 `binding` 轨迹按字节重算“请求所指声明、实测地址上的全部声明、以及该请求的结论”，因此仅凭回执与原件即可复核同址双版本是否被如实区分，无需信任先前结论。此工具的原生样本及授权规则只用于合成工位演练。
 
 

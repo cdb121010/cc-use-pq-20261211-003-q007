@@ -16,16 +16,22 @@ need(existing.isDirectory() && !existing.isSymbolicLink() && existing.uid === pr
     'build', '本地构建目录须为本用户拥有的普通目录。');
 const staging = await mkdtemp(join(output, '.native-'));
 const flags = ['-std=c11', '-Wall', '-Wextra', '-Werror', '-O2'];
-const names = ['candidate', 'legacy', 'drift'];
+const names = ['candidate', 'legacy', 'drift', 'folded', 'solo'];
 try {
     const probe = join(staging, 'probe');
     execFileSync('cc', [...flags, pathTo('probe.c'), '-ldl', '-o', probe], { stdio: 'inherit' });
-    for (const [mode, name] of names.entries()) {
+    const sources = [
+        [pathTo('meter.c'), 'dual.map', ['-DMODE=0']],
+        [pathTo('meter.c'), 'legacy.map', ['-DMODE=1']],
+        [pathTo('meter.c'), 'dual.map', ['-DMODE=2']],
+        [pathTo('folded.c'), 'dual.map', []],
+        [pathTo('solo.c'), 'solo.map', []],
+    ];
+    for (const [name, [source, script, definitions]] of names.map((name, index) => [name, sources[index]])) {
         const target = join(staging, name + '.so');
-        const script = pathTo(mode === 1 ? 'legacy.map' : 'dual.map');
-        execFileSync('cc', [...flags, '-fPIC', '-shared', '-Wl,--build-id=sha1',
-            '-Wl,--version-script=' + script, '-Wl,-soname,heat-meter.so', '-DMODE=' + mode,
-            pathTo('meter.c'), '-o', target], { stdio: 'inherit' });
+        execFileSync('cc', [...flags, ...definitions, '-fPIC', '-shared', '-Wl,--build-id=sha1',
+            '-Wl,--version-script=' + pathTo(script), '-Wl,-soname,heat-meter.so',
+            source, '-o', target], { stdio: 'inherit' });
         await loadImage(target);
         await rename(target, join(output, basename(target)));
     }
@@ -34,5 +40,3 @@ try {
 } finally {
     await rm(staging, { recursive: true, force: true });
 }
-
-

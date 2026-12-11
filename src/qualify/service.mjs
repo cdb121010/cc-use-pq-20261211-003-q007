@@ -1,10 +1,12 @@
 
 import { readPlan } from '../probe/inputs.mjs';
 import { captureRun, available } from '../probe/session.mjs';
+import { readImage } from '../elf/image.mjs';
 import { attest, summary } from '../archive/contract.mjs';
 import { matrix, compare } from './matrix.mjs';
 import { canonical, need } from '../common.mjs';
 import { snippet } from '../elf/evidence.mjs';
+import { bindingTrace } from './decision.mjs';
 
 export async function runOne(ledger, name, plan, settings = {}) {
     const { bytes, capture } = await captureRun({ name, plan, ...settings });
@@ -50,11 +52,13 @@ export function inspect(receipt, { scenario, request }, bytes) {
     const rows = receipt.decision.rows.filter((item) => (!scenario || item.scenario === scenario)
         && (!request || item.request === request));
     need(rows.length > 0, 'not-found', '没有相应的已执行条目。');
+    const image = readImage(bytes);
     return {
         id: receipt.id,
         image: receipt.image.sha256,
         rows: rows.map((row) => ({
             ...row,
+            binding: bindingTrace(image, row),
             machineBytes: row.fileOffset === null ? null :
                 snippet(bytes, receipt.image.sha256, row).bytes,
         })),

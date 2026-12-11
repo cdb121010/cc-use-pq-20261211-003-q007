@@ -10,7 +10,7 @@ import { imageReport } from '../elf/evidence.mjs';
 import { normalize, requests, wireSpec } from './inputs.mjs';
 import { parseProbe } from './transcript.mjs';
 
-const artifacts = Object.freeze(['candidate', 'legacy', 'drift']);
+const artifacts = Object.freeze(['candidate', 'legacy', 'drift', 'folded', 'solo']);
 const maxOutput = 128 * 1024;
 const root = fileURLToPath(new URL('../../', import.meta.url));
 

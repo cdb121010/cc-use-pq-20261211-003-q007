@@ -1,14 +1,22 @@
 
 import { compare } from './matrix.mjs';
+import { bindingTrace } from './decision.mjs';
 import { explainDifference, snippet } from '../elf/evidence.mjs';
+import { readImage } from '../elf/image.mjs';
 import { need, int } from '../common.mjs';
 
 export async function inspectOutcome(ledger, id, scenario, version, preview) {
     const { receipt, bytes } = await ledger.read(id);
     const row = receipt.decision.rows.find((item) => item.scenario === scenario && item.request === version);
     need(row, 'not-found', '未找到对应工况和入口的执行。');
+    const image = readImage(bytes);
     const program = row.fileOffset === null ? null : snippet(bytes, receipt.image.sha256, row, preview);
-    return { id: receipt.id, verdict: receipt.decision.verdict, row, program };
+    return {
+        id: receipt.id, verdict: receipt.decision.verdict, row,
+        binding: bindingTrace(image, row),
+        sharedAddresses: receipt.decision.sharedAddresses,
+        program,
+    };
 }
 
 function findRow(receipt, key) {

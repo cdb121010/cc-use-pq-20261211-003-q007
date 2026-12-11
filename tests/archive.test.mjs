@@ -139,3 +139,30 @@ test('CLI returns clean structured failures and excludes different plan comparis
     assert.equal(cli('inspect', good.result.id, '--store', store, '--scenario', 'never').error.code, 'not-found');
 });
 
+
+test('folded and single-version receipts survive export and re-verification with their bindings', async (t) => {
+    const directory = await folder(t);
+    const first = new Ledger(join(directory, 'first'));
+    const second = new Ledger(join(directory, 'second'));
+    const folded = (await runOne(first, 'folded', full)).receipt;
+    const solo = (await runOne(first, 'solo', full)).receipt;
+    assert.equal(folded.decision.sharedAddresses[0].state, 'declaration-conflict');
+    assert.deepEqual(solo.decision.unprovided, ['HEAT_1.0']);
+    const packet = await makePacket(first, [folded.id, solo.id]);
+    const path = join(directory, 'address.json');
+    await savePacket(path, packet);
+    const imported = await acceptPacket(second, path);
+    assert.equal(imported.registered.length, 2);
+    const restored = (await second.read(folded.id)).receipt;
+    assert.deepEqual(restored.decision.sharedAddresses, folded.decision.sharedAddresses);
+    assert.equal(restored.decision.verdict, 'rejected');
+    const trace = await inspectOutcome(second, folded.id, 'over', 'HEAT_1.0', 8);
+    assert.equal(trace.binding.result, 'conflict');
+    assert.equal(trace.binding.atAddress.length, 2);
+    assert.equal(trace.binding.requested.fileOffset, trace.program.fileOffset);
+    const absent = await inspectOutcome(second, solo.id, 'edge', 'HEAT_1.0', 8);
+    assert.equal(absent.program, null);
+    assert.equal(absent.binding.requested, null);
+    assert.equal(absent.binding.result, 'absent');
+    assert.equal(restored.image.sha256, folded.image.sha256);
+});
